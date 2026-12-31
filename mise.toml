@@ -1,0 +1,57 @@
+min_version = "2026.11.0"
+
+[tools]
+gitleaks = "8.30.1"
+lychee = "0.24.2"
+prek = "0.6.1"
+tombi = "1.9.0"
+
+[task_templates.no-args]
+usage = 'flag "-h --help" help="Show help"'
+
+[tasks.setup]
+description = "Install local Git hooks"
+extends = "no-args"
+run = "prek install --scope repo --prepare-hooks"
+
+[tasks.verify]
+description = "Check Spore formatting and consumer type-check"
+extends = "no-args"
+run = [
+  "spore format --check src tests",
+  "spore check --deny-warnings tests/consumer/spore.toml",
+]
+
+[tasks.check]
+description = "Validate project configuration and run read-only checks"
+extends = "no-args"
+run = [
+  "mise tasks validate",
+  "prek validate-config prek.toml",
+  "prek run --all-files",
+]
+
+[tasks.test]
+description = "Run pure module tests and consumer checks"
+extends = "no-args"
+depends = ["test:consumer", "test:interpret", "test:native"]
+
+[tasks."test:consumer"]
+description = "Run all pure test_* functions via consumer project"
+extends = "no-args"
+run = "spore test tests/consumer/spore.toml"
+
+[tasks."test:interpret"]
+description = "Run consumer test suite on the Spore interpreter"
+extends = "no-args"
+run = "spore run --interpret tests/consumer/spore.toml"
+
+[tasks."test:native"]
+description = "Run consumer test suite as a native executable"
+extends = "no-args"
+run = "spore run tests/consumer/spore.toml"
+
+[tasks.format]
+description = "Format all Spore source files"
+extends = "no-args"
+run = "spore format src tests"

@@ -1,0 +1,5 @@
+[package]
+name = "x"
+version = "0.0.1-alpha.1"
+type = "package"
+requires-spore = ">=0.0.1-alpha.6"

@@ -1,0 +1,4 @@
+.artifacts/
+.agents/
+.rumdl_cache/
+.DS_Store
