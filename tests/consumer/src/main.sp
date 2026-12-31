@@ -3,11 +3,65 @@
 import cli;
 import frontmatter;
 import json;
+import list;
 import markdown;
+import os;
 import result;
 import text;
 import toml;
 import utf8;
+
+infixr:30 ">>" = Id.compose;
+
+fn three_chunks(s: utf8.Decoder, a: List[os.Byte], b: List[os.Byte], c: List[os.Byte]) -> (
+    utf8.feed(s, List.append(List.append(a, b), c)) ~= utf8.feed(utf8.feed(utf8.feed(s, a), b), c)
+) {
+    Id.map(xs => utf8.feed(s, xs), list.append_assoc(a, b, c)) >>
+        utf8.chunks(s, a, List.append(b, c)) >> utf8.chunks(utf8.feed(s, a), b, c)
+}
+
+fn erase_last[A: Type](xs: List[A], x: A) -> (list.erase(list.at(xs, x, [])) ~= xs) {
+    list.append_empty(xs)
+}
+
+fn erase_later[A: Type, xs: List[A], x: A](y: A, h: list.Member[A, xs, x]) -> (
+    list.erase(list.later(y, h)) ~= List[A].Item { value: y, rest: list.erase(h) }
+) {
+    refl(List[A].Item { value: y, rest: list.erase(h) })
+}
+
+fn lookup_second[A: Type](x: A) -> (
+    list.All.get(list.All.build([x, x], y => list.Member[A, [x, x], y], (_, h) => h), list.at([x], x, [])) ~=
+        list.at([x], x, [])
+) {
+    refl(list.at([x], x, []))
+}
+
+fn no_position[A: Type, x: A](h: list.Member[A, [], x]) -> Empty {
+    list.All.get(list.All.empty[A](_ => Empty), h)
+}
+
+fn test_list_occurrences() -> Bool {
+    let xs = ["intro", "loop", "intro", "end"];
+    let first = list.here("intro", ["loop", "intro", "end"]);
+    let second = list.at(["intro", "loop"], "intro", ["end"]);
+    let offsets = list.All.build(xs, _ => Int, (_, h) => List.length(h.before));
+    if list.All.get(offsets, first) == 0,
+    list.All.get(offsets, second) == 2,
+    text.str_list_eq(list.erase(first), ["loop", "intro", "end"]) {
+        text.str_list_eq(list.erase(second), ["intro", "loop", "end"])
+    } else {
+        false
+    }
+}
+
+fn test_list_dependent_evidence() -> Bool {
+    let xs = [true, false, true];
+    let positions = list.All.build(xs, x => list.Member[Bool, xs, x], (_, h) => h);
+    let last = list.later(true, list.later(false, list.here(true, [])));
+    let selected = list.All.get(positions, last);
+    text.both(List.length(selected.before) == 2, List.length(selected.after) == 0)
+}
 
 fn test_result_combinators() -> Bool {
     let doubled = result.map[Int, Int, Str, Pure](result.ok[Int, Str](21), x => x * 2);
@@ -205,6 +259,8 @@ fn test_utf8_to_json_pipeline() -> Bool {
 
 fn main() -> Bool {
     let checks = [
+        test_list_occurrences(),
+        test_list_dependent_evidence(),
         test_result_combinators(),
         test_text_operations(),
         test_utf8_streaming_and_rejections(),
