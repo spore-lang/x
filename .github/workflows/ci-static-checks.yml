@@ -9,8 +9,7 @@ on:
     branches: [main]
     types: [checks_requested]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -19,6 +18,8 @@ concurrency:
 jobs:
   lint:
     name: Repository checks
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -35,3 +36,14 @@ jobs:
         with:
           online: "false"
           strict-exit: "true"
+
+  required:
+    name: All Required Checks Passed (Static Checks)
+    needs: [lint]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
