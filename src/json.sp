@@ -69,7 +69,17 @@ type LexMode {
         InEscape { pub field buf_rev: List[Scalar]; }
         InUnicode {
             pub field buf_rev: List[Scalar];
-            pub field hex_rev: List[Int];
+            pub field left: Int;
+            pub field unit: Int;
+            pub field high: Option[Int];
+        }
+        NeedLowSlash {
+            pub field buf_rev: List[Scalar];
+            pub field high: Int;
+        }
+        NeedLowU {
+            pub field buf_rev: List[Scalar];
+            pub field high: Int;
         }
         InWord { pub field buf_rev: List[Scalar]; }
         InNumber { pub field buf_rev: List[Scalar]; }
@@ -170,6 +180,26 @@ fn push_escape_code(code: Int, tokens_rev: List[Token], buf_rev: List[Scalar]) -
     }
 }
 
+fn start_unit(ts: List[Token], buf: List[Scalar], high: Option[Int]) -> result.Result[LexAcc, Str] {
+    lex_ok(ts, LexMode.InUnicode { buf_rev: buf, left: 4, unit: 0, high: high })
+}
+
+fn finish_unit(ts: List[Token], buf: List[Scalar], high: Option[Int], unit: Int) -> result.Result[LexAcc, Str] {
+    # Interpret a UTF-16 code unit only after checking for a pair.
+    # D800..DBFF and DC00..DFFF each supply ten bits of the scalar.
+    let high_start = 55296;
+    let low_start = 56320;
+    let width = 1024;
+    match high {
+        Option.Some { value: let hi } when (unit >= low_start, unit < low_start + width) =>
+            push_escape_code(65536 + (hi - high_start) * width + (unit - low_start), ts, buf),
+        Option.Some { ... } => result.err[LexAcc, Str]("invalid JSON low surrogate"),
+        Option.None {} when (unit >= high_start, unit < low_start) =>
+            lex_ok(ts, LexMode.NeedLowSlash { buf_rev: buf, high: unit }),
+        Option.None {} => push_escape_code(unit, ts, buf),
+    }
+}
+
 fn step_lex(acc: LexAcc, c: Scalar) -> result.Result[LexAcc, Str] {
     let n = Scalar.to_int(c);
     match acc.mode {
@@ -194,26 +224,25 @@ fn step_lex(acc: LexAcc, c: Scalar) -> result.Result[LexAcc, Str] {
         else if n == 110 { push_escape_code(10, acc.tokens_rev, buf_rev) }
         else if n == 114 { push_escape_code(13, acc.tokens_rev, buf_rev) }
         else if n == 116 { push_escape_code(9, acc.tokens_rev, buf_rev) }
-        else if n == 117 { lex_ok(acc.tokens_rev, LexMode.InUnicode { buf_rev: buf_rev, hex_rev: [] }) }
+        else if n == 117 { start_unit(acc.tokens_rev, buf_rev, Option[Int].None {}) }
         else { result.err[LexAcc, Str]("invalid JSON string escape") },
-        LexMode.InUnicode { buf_rev: let buf_rev, hex_rev: let hex_rev } =>
+        LexMode.NeedLowSlash { buf_rev: let buf, high: let hi } => {
+            if n == 92 { lex_ok(acc.tokens_rev, LexMode.NeedLowU { buf_rev: buf, high: hi }) }
+            else { result.err[LexAcc, Str]("missing JSON low surrogate") }
+        },
+        LexMode.NeedLowU { buf_rev: let buf, high: let hi } => {
+            if n == 117 { start_unit(acc.tokens_rev, buf, Option[Int].Some { value: hi }) }
+            else { result.err[LexAcc, Str]("missing JSON low surrogate") }
+        },
+        LexMode.InUnicode { buf_rev: let buf, left: let left, unit: let v, high: let high } =>
             match hex_value(n) {
                 Option.None {} => result.err[LexAcc, Str]("invalid \\uXXXX escape in JSON string"),
                 Option.Some { value: let digit } => {
-                    let next_hex = text.push[Int](digit, hex_rev);
-                    match next_hex {
-                        List.Item {
-                            value: let d,
-                            rest: List.Item {
-                                value: let h3,
-                                rest: List.Item {
-                                    value: let h2,
-                                    rest: List.Item { value: let h1, rest: List.Empty {} },
-                                },
-                            },
-                        } => push_escape_code(h1 * 4096 + h2 * 256 + h3 * 16 + d, acc.tokens_rev, buf_rev),
-                        _ => lex_ok(acc.tokens_rev, LexMode.InUnicode { buf_rev: buf_rev, hex_rev: next_hex }),
-                    }
+                    let next = v * 16 + digit;
+                    if left == 1 { finish_unit(acc.tokens_rev, buf, high, next) }
+                    else { lex_ok(acc.tokens_rev, LexMode.InUnicode {
+                        buf_rev: buf, left: left - 1, unit: next, high: high
+                    }) }
                 },
             },
         LexMode.InWord { buf_rev: let buf_rev } =>
@@ -250,6 +279,8 @@ fn lex_tokens(input: Str) -> result.Result[List[Token], Str] {
                 LexMode.InString { ... } => result.err[List[Token], Str]("unterminated JSON string"),
                 LexMode.InEscape { ... } => result.err[List[Token], Str]("unterminated JSON escape"),
                 LexMode.InUnicode { ... } => result.err[List[Token], Str]("unterminated \\uXXXX escape"),
+                LexMode.NeedLowSlash { ... } => result.err[List[Token], Str]("missing JSON low surrogate"),
+                LexMode.NeedLowU { ... } => result.err[List[Token], Str]("missing JSON low surrogate"),
                 LexMode.InWord { buf_rev: let buf_rev } => finish_word(acc.tokens_rev, buf_rev),
                 LexMode.InNumber { buf_rev: let buf_rev } => finish_number(acc.tokens_rev, buf_rev),
             };
