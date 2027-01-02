@@ -257,6 +257,39 @@ fn test_utf8_to_json_pipeline() -> Bool {
     }
 }
 
+fn test_json_surrogate_pairs() -> Bool {
+    let accepts = (s: Str, expected: Str) => match json.parse(s) {
+        result.Result.Ok { value: let v } => json.stringify(v) == expected,
+        _ => false,
+    };
+    let rejects = (s: Str) => result.is_err[json.Value, Str](json.parse(s));
+    let endpoints = match json.parse("\"\\uD800\\uDC00\\udbff\\udfff\"") {
+        result.Result.Ok { value: json.Value.Text { value: let s } } => match Str.scalars(s) {
+            List.Item { value: let lo, rest: List.Item { value: let hi, rest: List.Empty {} } } =>
+                text.both(Scalar.to_int(lo) == 65536, Scalar.to_int(hi) == 1114111),
+            _ => false,
+        },
+        _ => false,
+    };
+    if endpoints,
+    accepts("{\"\\uD83c\\udF31\":\"a\\uD83D\\uDE00\\u0042\"}", "{\"🌱\":\"a😀B\"}"),
+    accepts("\"\\\\ud800\\\\udc00\"", "\"\\\\ud800\\\\udc00\""),
+    rejects("\"\\ud800\""),
+    rejects("\"\\udc00\""),
+    rejects("\"\\udc00\\ud800\""),
+    rejects("\"\\ud800\\ud800\""),
+    rejects("\"\\ud800\\u0041\""),
+    rejects("\"\\ud800\\n\""),
+    rejects("\"\\ud800x\\udc00\""),
+    rejects("[\"\\ud800\",\"\\udc00\"]"),
+    rejects("\"\\ud800\\uDC0"),
+    rejects("\"\\ud800\\") {
+        true
+    } else {
+        false
+    }
+}
+
 fn main() -> Bool {
     let checks = [
         test_list_occurrences(),
@@ -269,6 +302,7 @@ fn main() -> Bool {
         test_frontmatter_and_markdown(),
         test_cli_parse_flags(),
         test_utf8_to_json_pipeline(),
+        test_json_surrogate_pairs(),
     ];
     text.all[Bool](checks, ok => ok)
 }
