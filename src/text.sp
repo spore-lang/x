@@ -63,38 +63,38 @@ pub fn push_scalars_rev(acc: List[Scalar], xs: List[Scalar]) -> List[Scalar] {
     List.fold_left[Scalar, List[Scalar]]((inner, c) => push[Scalar](c, inner), acc, xs)
 }
 
+## Prepends text to a scalar suffix, sharing the suffix with the result.
+pub fn prepend(s: Str, tail: List[Scalar]) -> List[Scalar] {
+    if is_empty[Scalar](tail) { Str.scalars(s) } else { List.append[Scalar](Str.scalars(s), tail) }
+}
+
 ## Concatenates a list of strings in linear time.
 pub fn concat(parts: List[Str]) -> Str {
-    let rev = List.fold_left[Str, List[Scalar]](
-        (acc, part) => push_scalars_rev(acc, Str.scalars(part)),
-        [],
-        parts
-    );
-    Str.from_scalars(reverse[Scalar](rev))
+    Str.from_scalars(List.fold_right[Str, List[Scalar]](prepend, [], parts))
 }
 
 ## Concatenates two strings.
 pub fn cat2(a: Str, b: Str) -> Str {
-    concat([a, b])
+    Str.from_scalars(prepend(a, Str.scalars(b)))
 }
 
 ## Concatenates three strings.
 pub fn cat3(a: Str, b: Str, c: Str) -> Str {
-    concat([a, b, c])
+    Str.from_scalars(prepend(a, prepend(b, Str.scalars(c))))
 }
 
 ## Joins strings with `sep` between adjacent items.
 pub fn join(sep: Str, parts: List[Str]) -> Str {
     match parts {
         List.Empty {} => "",
-        List.Item { value: let first, rest: let tail } => {
-            let sep_s = Str.scalars(sep);
-            let rev = List.fold_left[Str, List[Scalar]](
-                (acc, part) => push_scalars_rev(push_scalars_rev(acc, sep_s), Str.scalars(part)),
-                push_scalars_rev([], Str.scalars(first)),
-                tail
+        List.Item { value: let first, rest: let rest } => {
+            let separator = Str.scalars(sep);
+            let tail = List.fold_right[Str, List[Scalar]](
+                (part, acc) => List.append[Scalar](separator, prepend(part, acc)),
+                [],
+                rest
             );
-            Str.from_scalars(reverse[Scalar](rev))
+            Str.from_scalars(prepend(first, tail))
         },
     }
 }
@@ -315,18 +315,15 @@ pub fn compare_scalars(xs: List[Scalar], ys: List[Scalar]) -> Int {
         },
         List.Item { value: let x, rest: let xt } => match ys {
             List.Empty {} => 1,
-            List.Item { value: let y, rest: let yt } => {
-                let dx = Scalar.to_int(x);
-                let dy = Scalar.to_int(y);
-                if dx == dy { compare_scalars(xt, yt) } else { dx - dy }
-            },
+            List.Item { value: let y, rest: let yt } =>
+                if x == y { compare_scalars(xt, yt) } else { Scalar.to_int(x) - Scalar.to_int(y) },
         },
     }
 }
 
 ## Lexicographic Unicode scalar order on strings.
 pub fn compare_str(a: Str, b: Str) -> Int {
-    compare_scalars(Str.scalars(a), Str.scalars(b))
+    if a == b { 0 } else { compare_scalars(Str.scalars(a), Str.scalars(b)) }
 }
 
 fn insert_sorted_str(x: Str, xs: List[Str]) -> List[Str] {
@@ -397,42 +394,35 @@ pub fn is_word_code(n: Int) -> Bool {
     }
 }
 
-fn digit_str(d: Int) -> Str {
-    if d == 0 { "0" }
-    else if d == 1 { "1" }
-    else if d == 2 { "2" }
-    else if d == 3 { "3" }
-    else if d == 4 { "4" }
-    else if d == 5 { "5" }
-    else if d == 6 { "6" }
-    else if d == 7 { "7" }
-    else if d == 8 { "8" }
-    else { "9" }
+# A positive magnitude bounds its own digit count. Stop at the most significant
+# digit, so only one predecessor is inspected per digit.
+fn digits(bound: Nat, n: Int, tail: List[Scalar]) -> List[Scalar] {
+    let base = 10;
+    if Nat.Succ { previous: let rest } = bound, Int.is_nonzero(base),
+    Option.Some { value: let digit } = Scalar.try_from_int(48 + n % base) {
+        let next = push[Scalar](digit, tail);
+        if n < base { next } else { digits(rest, n / base, next) }
+    } else {
+        tail
+    }
 }
 
-fn int_to_digits(fuel: List[Int], n: Int, acc: List[Str]) -> List[Str] {
-    match fuel {
-        List.Empty {} => acc,
-        List.Item { value: _, rest: let rest } =>
-            if n == 0 {
-                acc
-            } else {
-                let base = 10;
-                if Int.is_nonzero(base) {
-                    int_to_digits(rest, n / base, push[Str](digit_str(n % base), acc))
-                } else {
-                    acc
-                }
-            },
+## Prepends the complete decimal representation of `n` to a scalar suffix.
+pub fn prepend_int(n: Int, tail: List[Scalar]) -> List[Scalar] {
+    if n == 0 { prepend("0", tail) }
+    else {
+        Int.induct(
+            _ => List[Scalar],
+            k => digits(k, n, tail),
+            k => prepend("-", digits(Nat.Succ { previous: k }, 0 - n, tail)),
+            n
+        )
     }
 }
 
 ## Formats an integer in base 10.
 pub fn int_to_str(n: Int) -> Str {
-    let fuel = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    if n == 0 { "0" }
-    else if n < 0 { cat2("-", concat(int_to_digits(fuel, 0 - n, []))) }
-    else { concat(int_to_digits(fuel, n, [])) }
+    Str.from_scalars(prepend_int(n, []))
 }
 
 ## Parses a non-empty sequence of ASCII decimal digits into a nonnegative integer.

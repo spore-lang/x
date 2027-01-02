@@ -384,76 +384,78 @@ pub fn parse(input: Str) -> result.Result[Value, Str] {
     )
 }
 
-fn hex_char(d: Int) -> Str {
-    if d == 0 { "0" }
-    else if d == 1 { "1" }
-    else if d == 2 { "2" }
-    else if d == 3 { "3" }
-    else if d == 4 { "4" }
-    else if d == 5 { "5" }
-    else if d == 6 { "6" }
-    else if d == 7 { "7" }
-    else if d == 8 { "8" }
-    else if d == 9 { "9" }
-    else if d == 10 { "a" }
-    else if d == 11 { "b" }
-    else if d == 12 { "c" }
-    else if d == 13 { "d" }
-    else if d == 14 { "e" }
-    else { "f" }
+# Each node prepends its own spelling to the already rendered suffix.
+# A nested value never needs a separate string.
+static Tail = List[Scalar];
+
+fn hex_digit(d: Int, tail: Tail) -> Tail {
+    let code = if d < 10 { 48 + d } else { 97 + (d - 10) };
+    if Option.Some { value: let c } = Scalar.try_from_int(code) { text.push[Scalar](c, tail) }
+    else { tail }
 }
 
-fn escape_scalar(c: Scalar) -> Str {
+fn escaped(c: Scalar, tail: Tail) -> Tail {
     let n = Scalar.to_int(c);
-    if n == 34 { "\\\"" }
-    else if n == 92 { "\\\\" }
-    else if n == 8 { "\\b" }
-    else if n == 12 { "\\f" }
-    else if n == 10 { "\\n" }
-    else if n == 13 { "\\r" }
-    else if n == 9 { "\\t" }
-    else if n < 32 {
+    if n == 34 { text.prepend("\\\"", tail) }
+    else if n == 92 { text.prepend("\\\\", tail) }
+    else if n >= 32 { text.push[Scalar](c, tail) }
+    else if n == 8 { text.prepend("\\b", tail) }
+    else if n == 12 { text.prepend("\\f", tail) }
+    else if n == 10 { text.prepend("\\n", tail) }
+    else if n == 13 { text.prepend("\\r", tail) }
+    else if n == 9 { text.prepend("\\t", tail) }
+    else {
         let base = 16;
         if Int.is_nonzero(base) {
-            text.cat3("\\u00", hex_char(n / base), hex_char(n % base))
-        } else {
-            ""
-        }
-    } else {
-        Str.from_scalars([c])
+            text.prepend("\\u00", hex_digit(n / base, hex_digit(n % base, tail)))
+        } else { tail }
     }
 }
 
-fn quote_str(s: Str) -> Str {
-    let parts = List.map[Scalar, Str](escape_scalar, Str.scalars(s));
-    text.cat3("\"", text.concat(parts), "\"")
+fn quote(s: Str, tail: Tail) -> Tail {
+    text.prepend("\"", List.fold_right[Scalar, Tail](escaped, text.prepend("\"", tail), Str.scalars(s)))
 }
 
-fn render_items(xs: List[Value]) -> List[Str] {
+fn comma[A: Type](more: List[A], tail: Tail) -> Tail {
+    match more {
+        List.Empty {} => tail,
+        _ => text.prepend(",", tail),
+    }
+}
+
+fn elements(xs: List[Value], tail: Tail) -> Tail {
     match xs {
-        List.Empty {} => [],
-        List.Item { value: let v, rest: let tail } =>
-            text.push[Str](stringify(v), render_items(tail)),
+        List.Empty {} => tail,
+        List.Item { value: let v, rest: let more } =>
+            emit(v, comma[Value](more, elements(more, tail))),
     }
 }
 
-fn render_members(ms: List[Member]) -> List[Str] {
-    match ms {
-        List.Empty {} => [],
-        List.Item { value: Member { key: let k, value: let v }, rest: let tail } =>
-            text.push[Str](text.cat3(quote_str(k), ":", stringify(v)), render_members(tail)),
+fn entries(xs: List[Member], tail: Tail) -> Tail {
+    match xs {
+        List.Empty {} => tail,
+        List.Item { value: Member { key: let k, value: let v }, rest: let more } => {
+            let rest = comma[Member](more, entries(more, tail));
+            quote(k, text.prepend(":", emit(v, rest)))
+        },
+    }
+}
+
+fn emit(v: Value, tail: Tail) -> Tail {
+    match v {
+        Value.Text { value: let s } => quote(s, tail),
+        Value.Array { items: let xs } =>
+            text.prepend("[", elements(xs, text.prepend("]", tail))),
+        Value.Object { members: let ms } =>
+            text.prepend("{", entries(ms, text.prepend("}", tail))),
+        Value.Null {} => text.prepend("null", tail),
+        Value.Flag { value: let b } => text.prepend(if b { "true" } else { "false" }, tail),
+        Value.Integer { value: let n } => text.prepend_int(n, tail),
+        Value.Decimal { raw: let raw } => text.prepend(raw, tail),
     }
 }
 
 ## Renders a JSON value into compact UTF-8 text.
 pub fn stringify(val: Value) -> Str {
-    match val {
-        Value.Null {} => "null",
-        Value.Flag { value: let b } => if b { "true" } else { "false" },
-        Value.Integer { value: let n } => text.int_to_str(n),
-        Value.Decimal { raw: let r } => r,
-        Value.Text { value: let s } => quote_str(s),
-        Value.Array { items: let xs } => text.cat3("[", text.join(",", render_items(xs)), "]"),
-        Value.Object { members: let ms } => text.cat3("{", text.join(",", render_members(ms)), "}"),
-    }
+    Str.from_scalars(emit(val, []))
 }

@@ -105,6 +105,28 @@ fn test_text_operations() -> Bool {
     }
 }
 
+fn test_text_assembly() -> Bool {
+    if text.concat([]) == "",
+    text.cat2("", "花🌱") == "花🌱",
+    text.cat3("e", "́", "") == "é",
+    text.concat(["", "a", "", "🌱"]) == "a🌱",
+    text.join("/", []) == "",
+    text.join("/", ["花"]) == "花",
+    text.join("🌱", ["", "x", ""]) == "🌱x🌱",
+    text.join("", ["a", "b"]) == "ab",
+    text.compare_str("👋ab", "👋ab") == 0,
+    text.compare_str("👋", "👋x") == -1,
+    text.compare_str("ab", "a") == 1,
+    text.compare_str("👋z", "👋a") == 25,
+    text.compare_str("a", "🌱") == 97 - 127793,
+    text.int_to_str(0) == "0",
+    text.int_to_str(-1000000000000000000001) == "-1000000000000000000001" {
+        true
+    } else {
+        false
+    }
+}
+
 fn test_utf8_streaming_and_rejections() -> Bool {
     let part1 = utf8.feed(utf8.initial, [65u8, 240u8, 159u8]);
     let part2 = utf8.feed(utf8.feed(part1, []), [152u8]);
@@ -132,6 +154,20 @@ fn test_json_parse_and_stringify() -> Bool {
     };
     let is_err = (s: Str) => result.is_err[json.Value, Str](json.parse(s));
     if round_trip, is_err("[1,2,]"), is_err("{} {}"), is_err("01") { true } else { false }
+}
+
+fn test_json_output() -> Bool {
+    let sample = "{\"花\\n\":[[],{},false,1.2300e+5],\"花\\n\":{\"x\":\"\\\"\\\\\\b\\f\\t\\r\\n\\u0000\\u001f🌱\"}}";
+    match json.parse(sample) {
+        result.Result.Ok { value: let v } =>
+            if json.stringify(v) == sample,
+        json.stringify(json.Value.Integer { value: 123456789012345678901234567890 }) == "123456789012345678901234567890" {
+            true
+        } else {
+            false
+        },
+        _ => false,
+    }
 }
 
 fn test_toml_manifest_and_errors() -> Bool {
@@ -263,8 +299,10 @@ fn main() -> Bool {
         test_list_dependent_evidence(),
         test_result_combinators(),
         test_text_operations(),
+        test_text_assembly(),
         test_utf8_streaming_and_rejections(),
         test_json_parse_and_stringify(),
+        test_json_output(),
         test_toml_manifest_and_errors(),
         test_frontmatter_and_markdown(),
         test_cli_parse_flags(),
